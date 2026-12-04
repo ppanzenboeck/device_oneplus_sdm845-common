@@ -24,9 +24,9 @@
 //
 // Thread-safety: the DSP (viper::ViPER) is not thread-safe, so DISPATCH_PARAM
 // never touches the DSP from the binder thread. Wrapped payloads go onto a
-// service-global FIFO which every live effect drains inside
-// effectProcessImpl() (audio thread, mImplMutex held). GET_STATUS reads are
-// snapshots taken under each effect's mImplMutex via the bridge.
+// service-global FIFO which every live effect drains inside its process()
+// entry (audio thread, instance lock held) via DrainPending(). GET_STATUS
+// reads are snapshots taken under each effect's handle mutex.
 
 #define LOG_TAG "ViPER4Android"
 
@@ -49,7 +49,6 @@
 #include <android/binder_parcel_utils.h>
 
 #include "ViperContext.h"
-#include "ViperEffectAidl.h"
 #include "log.h"
 #include "ViPERParams.h"
 #include "viper/constants.h"
@@ -63,9 +62,6 @@
 
 using viper::control::EffectStatus;
 using viper::control::ViperEffectHandle;
-using viper::control::EffectLockImpl;
-using viper::control::EffectUnlockImpl;
-using viper::control::EffectGetControlStatus;
 
 namespace {
 
@@ -96,9 +92,51 @@ std::vector<uint8_t> WrapParam(int32_t param, const uint8_t *payload, size_t siz
     return blob;
 }
 
+// GET parameter ids mirrored from ViperContext.cpp's private constants,
+// used by the viper.control status snapshot below.
+constexpr int32_t kGetEnabled = 1;
+constexpr int32_t kGetProcessedFrames = 3;
+constexpr int32_t kGetSamplingRate = 4;
+constexpr int32_t kGetConvolutionKernelId = 5;
+
 // Ask one DSP context for a small GET parameter. HandleCommand answers with
 // the raw value placed after the padded cmd, mirroring the legacy HAL.
-// (The actual status queries live in ViperEffectAidl.cpp's bridge.)
+template <typename T>
+bool QueryGetParam(ViperContext &viper, int32_t what, T *out) {
+    std::vector<uint8_t> buf(sizeof(effect_param_t) + sizeof(int32_t) + sizeof(T), 0);
+    auto *ep = reinterpret_cast<effect_param_t *>(buf.data());
+    ep->psize = sizeof(int32_t);
+    ep->vsize = 0;
+    *reinterpret_cast<int32_t *>(ep->data) = what;
+    uint32_t replySize = static_cast<uint32_t>(buf.size());
+    if (viper.HandleCommand(EFFECT_CMD_GET_PARAM, static_cast<uint32_t>(buf.size()), ep,
+                            &replySize, ep) != 0) {
+        return false;
+    }
+    const uint32_t offset = ((ep->psize + 3u) / 4u) * 4u;
+    if (ep->vsize < sizeof(T) || offset + sizeof(T) > buf.size()) return false;
+    memcpy(out, ep->data + offset, sizeof(T));
+    return true;
+}
+
+// Snapshot one effect's DSP state; called with the handle lock held so the
+// queries serialize against process()/commands.
+void GetControlStatus(ViperEffectHandle *effect, EffectStatus *status) {
+    ViperContext *context = effect->context();
+    if (context == nullptr) return;
+    int32_t enabled = 0;
+    uint32_t rate = 0;
+    uint64_t frames = 0;
+    int32_t kernel = 0;
+    QueryGetParam(*context, kGetEnabled, &enabled);
+    QueryGetParam(*context, kGetSamplingRate, &rate);
+    QueryGetParam(*context, kGetProcessedFrames, &frames);
+    QueryGetParam(*context, kGetConvolutionKernelId, &kernel);
+    status->enabled = enabled != 0;
+    status->sample_rate = rate;
+    status->processed_frames = frames;
+    status->kernel_id = kernel;
+}
 
 std::mutex g_registry_mutex;
 std::vector<ViperEffectHandle *> g_effects GUARDED_BY(g_registry_mutex);
@@ -154,9 +192,9 @@ class ViperControlService {
             EffectStatus st{};
             // Serialize against process()/commands: the DSP is not
             // thread-safe.
-            EffectLockImpl(effect);
-            EffectGetControlStatus(effect, &st);
-            EffectUnlockImpl(effect);
+            effect->Lock();
+            GetControlStatus(effect, &st);
+            effect->Unlock();
             out->enabled = out->enabled || st.enabled;
             out->processed_frames += st.processed_frames;
             if (out->sample_rate == 0) out->sample_rate = st.sample_rate;
@@ -264,6 +302,31 @@ size_t TakePendingParams(std::vector<std::vector<uint8_t>> *out) {
     if (g_pending.empty()) return 0;
     out->swap(g_pending);
     return out->size();
+}
+
+size_t DrainPending(ViperEffectHandle *effect) {
+    std::vector<std::vector<uint8_t>> pending;
+    if (TakePendingParams(&pending) == 0) return 0;
+    size_t applied = 0;
+    effect->Lock();
+    ViperContext *context = effect->context();
+    if (context != nullptr) {
+        for (auto &blob : pending) {
+            int32_t status = 0;
+            uint32_t reply_size = sizeof(status);
+            if (context->HandleCommand(EFFECT_CMD_SET_PARAM,
+                                       static_cast<uint32_t>(blob.size()), blob.data(),
+                                       &reply_size, &status) == 0 &&
+                status == 0) {
+                applied++;
+            }
+        }
+    }
+    effect->Unlock();
+    if (applied < pending.size()) {
+        VIPER_LOGI("control: drained=%zu applied=%zu", pending.size(), applied);
+    }
+    return applied;
 }
 
 void ApplyMasterSnapshot(ViperEffectHandle *effect) {

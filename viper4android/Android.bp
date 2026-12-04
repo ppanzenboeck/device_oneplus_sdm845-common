@@ -1,0 +1,161 @@
+//
+// ViPER4Android sound-effect driver (ViPERFX_RE) and the ViPER DSP it
+// embeds, built from source instead of shipping a foreign prebuilt blob.
+// On sdm845 the effect HAL is the HIDL android.hardware.audio.effect@6.0
+// factory, so the library entry point is the classic audio-effect library
+// ABI (AUDIO_EFFECT_LIBRARY_INFO_SYM in src/ViPER4Android.cpp), not the
+// AIDL queryEffect/createEffect factory used on newer platforms.
+//
+// DSP source: likelikeslike/ViPERDSP, branch fix/golden-bass-parity
+// (upstream f515736 + "fix(bass): restore linear ViPER Bass mix"), which
+// restores the linear `samples[i] += filtered * bass_factor_` bass mix and
+// removes the in-effect soft clip / 30 ms factor smoother / 18 Hz DC blocker
+// that made bass distort early and duck the rest of the spectrum.
+//
+
+// Upstream ViPERDSP (52 C/C++ translation units, self-contained: pffft is
+// vendored in dsp/viper/utils/pffft.c).
+cc_library_static {
+    name: "libviperdsp",
+    vendor: true,
+    compile_multilib: "both",
+    cpp_std: "c++17",
+    rtti: false,
+    srcs: [
+        "dsp/viper/utils/pffft.c",
+        "dsp/viper/ViPER.cpp",
+        "dsp/viper/effects/AnalogX.cpp",
+        "dsp/viper/effects/ColorfulMusic.cpp",
+        "dsp/viper/effects/Convolver.cpp",
+        "dsp/viper/effects/Cure.cpp",
+        "dsp/viper/effects/DiffSurround.cpp",
+        "dsp/viper/effects/DynamicEQ.cpp",
+        "dsp/viper/effects/DynamicSystem.cpp",
+        "dsp/viper/effects/FETCompressor.cpp",
+        "dsp/viper/effects/IIRFilter.cpp",
+        "dsp/viper/effects/LUFSTargeting.cpp",
+        "dsp/viper/effects/MultibandCompressor.cpp",
+        "dsp/viper/effects/PlaybackGain.cpp",
+        "dsp/viper/effects/PsychoacousticBass.cpp",
+        "dsp/viper/effects/Reverberation.cpp",
+        "dsp/viper/effects/SoftwareLimiter.cpp",
+        "dsp/viper/effects/SpeakerCorrection.cpp",
+        "dsp/viper/effects/SpectrumExtend.cpp",
+        "dsp/viper/effects/StereoImager.cpp",
+        "dsp/viper/effects/TubeSimulator.cpp",
+        "dsp/viper/effects/VHE.cpp",
+        "dsp/viper/effects/ViPERBass.cpp",
+        "dsp/viper/effects/ViPERBassMono.cpp",
+        "dsp/viper/effects/ViPERClarity.cpp",
+        "dsp/viper/effects/ViPERDDC.cpp",
+        "dsp/viper/utils/AdaptiveBuffer.cpp",
+        "dsp/viper/utils/Biquad.cpp",
+        "dsp/viper/utils/CAllPassFilter.cpp",
+        "dsp/viper/utils/CCombFilter.cpp",
+        "dsp/viper/utils/CRevModel.cpp",
+        "dsp/viper/utils/Crossfeed.cpp",
+        "dsp/viper/utils/DepthSurround.cpp",
+        "dsp/viper/utils/DynamicBass.cpp",
+        "dsp/viper/utils/FIR.cpp",
+        "dsp/viper/utils/QuadricTube.cpp",
+        "dsp/viper/utils/Harmonic.cpp",
+        "dsp/viper/utils/HiFi.cpp",
+        "dsp/viper/utils/HighShelf.cpp",
+        "dsp/viper/utils/IIR_1st.cpp",
+        "dsp/viper/utils/IIR_NOrder_BW_BP.cpp",
+        "dsp/viper/utils/IIR_NOrder_BW_LH.cpp",
+        "dsp/viper/utils/MinPhaseIIRCoeffs.cpp",
+        "dsp/viper/utils/MultiBiquad.cpp",
+        "dsp/viper/utils/NoiseSharpening.cpp",
+        "dsp/viper/utils/PassFilter.cpp",
+        "dsp/viper/utils/PConvSingle.cpp",
+        "dsp/viper/utils/PolesFilter.cpp",
+        "dsp/viper/utils/Polyphase.cpp",
+        "dsp/viper/utils/Stereo3DSurround.cpp",
+        "dsp/viper/utils/Subwoofer.cpp",
+        "dsp/viper/utils/TimeConstDelay.cpp",
+        "dsp/viper/utils/WaveBuffer.cpp",
+    ],
+    local_include_dirs: [
+        "dsp",
+    ],
+    export_include_dirs: [
+        "dsp",
+        "dsp/include",
+    ],
+    header_libs: [
+        "liblog_headers",
+    ],
+    cflags: [
+        "-O3",
+        "-DNDEBUG",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-fno-exceptions",
+        "-fno-rtti",
+        "-fvisibility=hidden",
+        "-fvisibility-inlines-hidden",
+        "-Wall",
+        "-Wno-unused-parameter",
+        "-Wno-unused-variable",
+        "-Wno-unused-function",
+    ],
+}
+
+// Vendor soundfx library loaded by vendor/etc/audio_effects.xml
+// (<library name="v4a_re" path="libv4a_re.so"/>). The HIDL effect factory
+// dlsyms AUDIO_EFFECT_LIBRARY_INFO_SYM; the classic wrapper in
+// src/ViPER4Android.cpp provides create/release/get_descriptor entry points
+// and registers the viper.control binder service (ViperControlService) that
+// the ViPER4Android app uses to drive the DSP.
+cc_library_shared {
+    name: "libv4a_re",
+    owner: "oneplus",
+    vendor: true,
+    relative_install_path: "soundfx",
+    compile_multilib: "both",
+    cpp_std: "c++20",
+    rtti: false,
+    srcs: [
+        "src/ViPER4Android.cpp",
+        "src/ViperContext.cpp",
+        "src/ViperControlService.cpp",
+    ],
+    local_include_dirs: [
+        "src",
+        "src/include",
+    ],
+    static_libs: [
+        "libviperdsp",
+    ],
+    header_libs: [
+        "liblog_headers",
+        "libbase_headers",
+    ],
+    shared_libs: [
+        "liblog",
+        "libbinder_ndk",
+    ],
+    cflags: [
+        "-O3",
+        "-DNDEBUG",
+        "-DVERSION_CODE=20261204",
+        "-DVERSION_NAME=\"2.1.2-goldbass\"",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-fno-exceptions",
+        "-fno-rtti",
+        "-fvisibility=hidden",
+        "-fvisibility-inlines-hidden",
+        "-Wall",
+        "-Wno-unused-parameter",
+        "-Wno-unused-variable",
+        "-Wno-unused-function",
+    ],
+    ldflags: [
+        "-Wl,--gc-sections",
+    ],
+    strip: {
+        all: true,
+    },
+}

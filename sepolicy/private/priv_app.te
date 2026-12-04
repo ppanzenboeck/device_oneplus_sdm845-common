@@ -1,0 +1,4 @@
+# ViPER4Android (priv-app, system_ext/priv-app) finds and talks to the
+# viper.control binder service hosted in the vendor audio HAL process.
+allow priv_app viper_control_service:service_manager find;
+binder_call(priv_app, hal_audio_default)

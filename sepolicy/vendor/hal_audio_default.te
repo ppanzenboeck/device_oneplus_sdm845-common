@@ -1,0 +1,4 @@
+# The HIDL effect factory loads the ViPER DSP library in-process and the
+# library registers the viper.control binder service on the system
+# servicemanager so the ViPER4Android app can drive it.
+allow hal_audio_default viper_control_service:service_manager add;

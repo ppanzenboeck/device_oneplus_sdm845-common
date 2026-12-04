@@ -1,0 +1,3 @@
+# ViPER4Android control channel, served from the vendor audio HAL process
+# (the HIDL effect factory loads libv4a_re.so, which registers viper.control).
+viper.control u:object_r:viper_control_service:s0

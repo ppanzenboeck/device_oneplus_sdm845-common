@@ -5,10 +5,16 @@
 //                                   reply: int32 exception (0 = none), int32 handled
 //   transaction 2 (GET_STATUS):     interface token
 //                                   reply: int32 exception (0 = none), int32 present,
-//                                          int32 enabled, int32 sampleRate,
-//                                          int64 processedFrames, int32 kernelId,
-//                                          int32 versionCode, string versionName,
-//                                          string arch
+//                                          int32 handled, int32 enabled,
+//                                          int32 sampleRate, int64 processedFrames,
+//                                          int32 kernelId, int32 versionCode,
+//                                          string versionName, string arch
+//                                   (The client's getStatus() consumes "handled"
+//                                   with an unlabeled readInt() before reading
+//                                   enabled; omitting it shifts every following
+//                                   field, readString() lands inside the
+//                                   version-name payload and throws, and the
+//                                   app concludes the driver is dead.)
 //
 // Payload decoding reuses the legacy vendor route verbatim: the payload is
 // wrapped into an effect_param_t blob and handed to
@@ -241,6 +247,11 @@ binder_status_t onTransact(AIBinder */*binder*/, transaction_code_t code, const 
             const bool present = ViperControlService::instance().collectStatus(&status);
             AParcel_writeInt32(out, present ? 1 : 0);
             if (present) {
+                // The app's ViperControlClient.getStatus() consumes this
+                // "handled" marker with an unlabeled readInt() before the
+                // enabled flag; both Parcels align the int64 identically, so
+                // every field stays aligned on both sides only when it exists.
+                AParcel_writeInt32(out, 1);    // handled
                 AParcel_writeInt32(out, status.enabled ? 1 : 0);
                 AParcel_writeInt32(out, static_cast<int32_t>(status.sample_rate));
                 AParcel_writeInt64(out, static_cast<int64_t>(status.processed_frames));

@@ -50,15 +50,10 @@
             <instance>default</instance>
         </interface>
     </hal>
-    <hal format="hidl">
-        <name>android.hardware.media.c2</name>
-        <transport>hwbinder</transport>
-        <version>1.0</version>
-        <interface>
-            <name>IComponentStore</name>
-            <instance>default</instance>
-        </interface>
-    </hal>
+    <!-- android.hardware.media.c2 @1.0::IComponentStore/default (and /software)
+         is declared by the vendor blob manifest fragment
+         vendor/etc/vintf/manifest/c2_manifest_vendor.xml. Declaring it here too
+         makes check_vintf fail with a conflicting FqInstance. -->
     <hal format="hidl">
         <name>android.hardware.radio</name>
         <transport>hwbinder</transport>

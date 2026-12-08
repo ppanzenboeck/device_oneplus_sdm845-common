@@ -75,6 +75,7 @@ cc_prebuilt_binary {
         "Seedvault",
         "DerpFestClocks-Words",
         "LMOSystemUIClock",
+        "NotoSerifCJK-Regular.ttc",
     ],
     strip: {
         none: true,
